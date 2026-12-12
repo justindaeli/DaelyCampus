@@ -128,11 +128,11 @@ jobs:
         run: |
           npx tauri android init --ci
           python src-tauri/android/integrate_android.py
-          npx tauri android build --apk --target aarch64
+          npx tauri android build --apk --target aarch64 --debug
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: daelycampus-android-apk
+          name: daelycampus-android-debug-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error

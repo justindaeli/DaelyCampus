@@ -77,9 +77,9 @@ Anda tidak perlu meng-install Android Studio atau Rust secara lokal untuk mendap
 3. Buka tab **Actions** → pilih workflow **Build DaelyCampus (Windows & Android)** → klik **Run workflow**.
 4. Tunggu proses selesai (±5–10 menit), lalu unduh hasil build di bagian **Artifacts**:
    - `daelycampus-windows` → berisi installer `.exe` (NSIS) dan `.msi`.
-   - `daelycampus-android-apk` → berisi file `.apk` siap install di HP Android.
+   - `daelycampus-android-debug-apk` → berisi APK debug yang ditandatangani otomatis untuk sideload dan pengujian di HP Android; bukan build release untuk Play Store.
 
-Jika membangun APK sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py`, baru `npx tauri android build --apk --target aarch64`. Langkah integrasi menambahkan layanan akses notifikasi ke proyek Android hasil generator Tauri.
+Jika membangun APK sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py`, baru `npx tauri android build --apk --target aarch64 --debug`. Langkah integrasi menambahkan layanan akses notifikasi ke proyek Android hasil generator Tauri.
 
 ---
 

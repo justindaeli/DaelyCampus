@@ -1,2 +1,5 @@
 [functions.macrodroid-webhook]
 verify_jwt = false
+
+[functions.analyze-schedule-image]
+verify_jwt = true

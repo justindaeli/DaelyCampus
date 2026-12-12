@@ -20,7 +20,7 @@ import type {
 } from '@/types';
 import { generateId, nowISO, toLocalDateISO } from '@/lib/format';
 import { parseNotificationText } from '@/lib/notifParser';
-import { createFreshData, createSeedData } from '@/lib/seedData';
+import { createFreshData, createSeedData, type SeedDataset } from '@/lib/seedData';
 import {
   getCurrentSupabaseUser,
   isSupabaseConfigured,
@@ -61,6 +61,41 @@ function enqueueSync(queue: SyncQueueItem[], table: SyncTableName, recordId: str
   return [...filtered, { id: generateId('sq'), table, recordId, updatedAt }];
 }
 
+function enqueueDataset(queue: SyncQueueItem[], dataset: SeedDataset): SyncQueueItem[] {
+  const rows: Array<[SyncTableName, Array<{ id: string; updatedAt: string }>]> = [
+    ['courses', dataset.courses],
+    ['attendance', dataset.attendance],
+    ['tasks', dataset.tasks],
+    ['accounts', dataset.accounts],
+    ['transactions', dataset.transactions],
+    ['notif_rules', dataset.notifRules],
+    ['habits', dataset.habits],
+    ['habit_logs', dataset.habitLogs],
+    ['focus_sessions', dataset.focusSessions],
+    ['notes', dataset.notes],
+    ['user_settings', [dataset.settings]],
+  ];
+  return rows.reduce<SyncQueueItem[]>(
+    (nextQueue, [table, records]) =>
+      records.reduce((next, record) => enqueueSync(next, table, record.id, record.updatedAt), nextQueue),
+    queue
+  );
+}
+
+function enqueueImportedRows(
+  queue: SyncQueueItem[],
+  table: SyncTableName,
+  rows: unknown[]
+): SyncQueueItem[] {
+  return rows.reduce<SyncQueueItem[]>((nextQueue, row) => {
+    if (!row || typeof row !== 'object') return nextQueue;
+    const record = row as { id?: unknown; updatedAt?: unknown };
+    if (typeof record.id !== 'string' || !record.id) return nextQueue;
+    const updatedAt = typeof record.updatedAt === 'string' ? record.updatedAt : nowISO();
+    return enqueueSync(nextQueue, table, record.id, updatedAt);
+  }, queue);
+}
+
 function applyTransactionToAccounts(accounts: Account[], tx: Transaction, direction: 1 | -1): Account[] {
   if (tx.status !== 'confirmed') return accounts;
   const updatedAt = nowISO();
@@ -84,6 +119,7 @@ function applyTransactionToAccounts(accounts: Account[], tx: Transaction, direct
 }
 
 const initialFresh = createFreshData();
+let syncInFlight = false;
 
 export interface AppState {
   courses: Course[];
@@ -449,6 +485,20 @@ export const useAppStore = create<AppState>()(
           return { ok: false, message: 'Belum ada dompet aktif untuk mencatat transaksi.' };
         }
 
+        const duplicate = state.transactions.some((transaction) =>
+          transaction.source === 'notification' &&
+          transaction.rawText === parsed.rawText &&
+          transaction.accountId === matchedAccount.id &&
+          transaction.amount === parsed.amount &&
+          transaction.type === parsed.type &&
+          Math.abs(
+            new Date(transaction.occurredAt).getTime() - new Date(parsed.occurredAt).getTime()
+          ) < 2 * 60 * 1000
+        );
+        if (duplicate) {
+          return { ok: false, message: 'Notifikasi transaksi ini sudah pernah dicatat.' };
+        }
+
         const tx = state.addTransaction({
           type: parsed.type,
           accountId: matchedAccount.id,
@@ -653,6 +703,7 @@ export const useAppStore = create<AppState>()(
 
       syncNow: async () => {
         const state = getState();
+        if (syncInFlight || state.syncState === 'syncing') return;
         if (!isSupabaseConfigured) {
           setState({ syncState: 'local', syncError: null });
           return;
@@ -661,40 +712,55 @@ export const useAppStore = create<AppState>()(
           setState({ syncState: 'offline', syncError: 'Perangkat sedang offline' });
           return;
         }
+        syncInFlight = true;
         setState({ syncState: 'syncing', syncError: null });
-        const result = await runTwoWaySync(
-          {
-            courses: state.courses,
-            attendance: state.attendance,
-            tasks: state.tasks,
-            accounts: state.accounts,
-            transactions: state.transactions,
-            notifRules: state.notifRules,
-            habits: state.habits,
-            habitLogs: state.habitLogs,
-            focusSessions: state.focusSessions,
-            notes: state.notes,
-            settings: state.settings,
-          },
-          state.syncQueue,
-          state.lastSyncedAt === null
-        );
+        try {
+          const result = await runTwoWaySync(
+            {
+              courses: state.courses,
+              attendance: state.attendance,
+              tasks: state.tasks,
+              accounts: state.accounts,
+              transactions: state.transactions,
+              notifRules: state.notifRules,
+              habits: state.habits,
+              habitLogs: state.habitLogs,
+              focusSessions: state.focusSessions,
+              notes: state.notes,
+              settings: state.settings,
+            },
+            state.syncQueue,
+            state.lastSyncedAt === null
+          );
 
-        if (result.error) {
+          if (result.error) {
+            setState({
+              syncState: result.error.includes('Belum masuk') ? 'local' : 'error',
+              syncError: result.error,
+            });
+            return;
+          }
+
+          if (getState().syncQueue !== state.syncQueue) {
+            setState({
+              syncState: 'synced',
+              lastSyncedAt: result.syncedAt,
+              syncError: null,
+            });
+            setTimeout(() => void getState().syncNow(), 250);
+            return;
+          }
+
           setState({
-            syncState: result.error.includes('Belum masuk') ? 'local' : 'error',
-            syncError: result.error,
+            ...result.merged,
+            syncQueue: [],
+            syncState: 'synced',
+            lastSyncedAt: result.syncedAt,
+            syncError: null,
           });
-          return;
+        } finally {
+          syncInFlight = false;
         }
-
-        setState({
-          ...result.merged,
-          syncQueue: [],
-          syncState: 'synced',
-          lastSyncedAt: result.syncedAt,
-          syncError: null,
-        });
       },
 
       exportAllData: () => {
@@ -726,22 +792,45 @@ export const useAppStore = create<AppState>()(
           if (!parsed || typeof parsed !== 'object') {
             return { ok: false, error: 'Format JSON tidak valid.' };
           }
-          setState((s) => ({
-            courses: Array.isArray(parsed.courses) ? (parsed.courses as Course[]) : s.courses,
-            attendance: Array.isArray(parsed.attendance) ? (parsed.attendance as AttendanceRecord[]) : s.attendance,
-            tasks: Array.isArray(parsed.tasks) ? (parsed.tasks as TaskItem[]) : s.tasks,
-            accounts: Array.isArray(parsed.accounts) ? (parsed.accounts as Account[]) : s.accounts,
-            transactions: Array.isArray(parsed.transactions) ? (parsed.transactions as Transaction[]) : s.transactions,
-            notifRules: Array.isArray(parsed.notifRules) ? (parsed.notifRules as NotifRule[]) : s.notifRules,
-            habits: Array.isArray(parsed.habits) ? (parsed.habits as Habit[]) : s.habits,
-            habitLogs: Array.isArray(parsed.habitLogs) ? (parsed.habitLogs as HabitLog[]) : s.habitLogs,
-            focusSessions: Array.isArray(parsed.focusSessions) ? (parsed.focusSessions as FocusSession[]) : s.focusSessions,
-            notes: Array.isArray(parsed.notes) ? (parsed.notes as NoteItem[]) : s.notes,
-            settings:
-              parsed.settings && typeof parsed.settings === 'object'
-                ? { ...s.settings, ...(parsed.settings as Partial<UserSettings>) }
-                : s.settings,
-          }));
+          setState((s) => {
+            const importedTables: Array<[SyncTableName, unknown]> = [
+              ['courses', parsed.courses],
+              ['attendance', parsed.attendance],
+              ['tasks', parsed.tasks],
+              ['accounts', parsed.accounts],
+              ['transactions', parsed.transactions],
+              ['notif_rules', parsed.notifRules],
+              ['habits', parsed.habits],
+              ['habit_logs', parsed.habitLogs],
+              ['focus_sessions', parsed.focusSessions],
+              ['notes', parsed.notes],
+            ];
+            let syncQueue = s.syncQueue;
+            for (const [table, rows] of importedTables) {
+              if (Array.isArray(rows)) syncQueue = enqueueImportedRows(syncQueue, table, rows);
+            }
+            if (parsed.settings && typeof parsed.settings === 'object') {
+              const settings = { ...s.settings, ...(parsed.settings as Partial<UserSettings>) };
+              syncQueue = enqueueSync(syncQueue, 'user_settings', settings.id, settings.updatedAt);
+            }
+            return {
+              courses: Array.isArray(parsed.courses) ? (parsed.courses as Course[]) : s.courses,
+              attendance: Array.isArray(parsed.attendance) ? (parsed.attendance as AttendanceRecord[]) : s.attendance,
+              tasks: Array.isArray(parsed.tasks) ? (parsed.tasks as TaskItem[]) : s.tasks,
+              accounts: Array.isArray(parsed.accounts) ? (parsed.accounts as Account[]) : s.accounts,
+              transactions: Array.isArray(parsed.transactions) ? (parsed.transactions as Transaction[]) : s.transactions,
+              notifRules: Array.isArray(parsed.notifRules) ? (parsed.notifRules as NotifRule[]) : s.notifRules,
+              habits: Array.isArray(parsed.habits) ? (parsed.habits as Habit[]) : s.habits,
+              habitLogs: Array.isArray(parsed.habitLogs) ? (parsed.habitLogs as HabitLog[]) : s.habitLogs,
+              focusSessions: Array.isArray(parsed.focusSessions) ? (parsed.focusSessions as FocusSession[]) : s.focusSessions,
+              notes: Array.isArray(parsed.notes) ? (parsed.notes as NoteItem[]) : s.notes,
+              settings:
+                parsed.settings && typeof parsed.settings === 'object'
+                  ? { ...s.settings, ...(parsed.settings as Partial<UserSettings>) }
+                  : s.settings,
+              syncQueue,
+            };
+          });
           return { ok: true };
         } catch {
           return { ok: false, error: 'Gagal membaca file JSON backup.' };
@@ -752,7 +841,7 @@ export const useAppStore = create<AppState>()(
         const seed = createSeedData();
         setState({
           ...seed,
-          syncQueue: [],
+          syncQueue: enqueueDataset([], seed),
         });
       },
 

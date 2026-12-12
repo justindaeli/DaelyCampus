@@ -44,6 +44,25 @@ npm run build
    ```
 5. Buka aplikasi DaelyCampus → tab **Pengaturan** → daftar/masuk akun email yang sama di Laptop dan HP → klik **Sinkronkan Sekarang**.
 
+Data aplikasi tetap tersimpan lokal di perangkat dan bisa digunakan tanpa Supabase. Sinkronisasi antarperangkat bersifat opsional: setelah masuk akun, perubahan tersinkron saat online dan saat aplikasi kembali aktif; tombol **Sinkronkan Sekarang** tetap tersedia. Instalasi baru dimulai dengan jadwal, transaksi, tugas, kebiasaan, dan catatan kosong; contoh data hanya dimuat jika pengguna memilihnya.
+
+### AI untuk mengisi jadwal dari gambar
+
+Fitur ini mengirim gambar jadwal ke Google Gemini hanya setelah pengguna memilih gambar dan meminta analisis. Aplikasi tidak menyimpan gambar dan meminta Gemini memproses permintaan tanpa menyimpan interaksi (`store: false`); pemrosesan tetap tunduk pada kebijakan layanan Google. Jadwal hasil analisis ditampilkan untuk ditinjau sebelum ditambahkan atau dipakai memperbarui mata kuliah yang cocok. Gunakan hanya gambar JPG, PNG, atau WebP hingga 6 MB.
+
+1. Buat API key di [Google AI Studio](https://aistudio.google.com/apikey).
+2. Buat akun di aplikasi, salin UUID akun dari **Supabase Dashboard → Authentication → Users**, lalu deploy fungsi dan simpan key serta UUID sebagai secret Supabase. Ini membatasi pemakaian API AI hanya ke akun yang diizinkan. Jangan masukkan key ke `.env`, source code, atau GitHub:
+   ```bash
+   supabase link --project-ref PROJECT_REF_ANDA
+   supabase secrets set GEMINI_API_KEY="TEMPEL_API_KEY" GEMINI_ALLOWED_USER_IDS="UUID_AKUN_SUPABASE"
+   supabase functions deploy analyze-schedule-image
+   ```
+3. Masuk ke akun sinkronisasi di aplikasi. Fitur analisis AI membutuhkan koneksi internet, konfigurasi Supabase, dan akun Supabase; data aplikasi lain tetap lokal kecuali pengguna memilih sinkronisasi.
+
+### Catat transaksi dari notifikasi Android
+
+APK menyertakan layanan notifikasi Android untuk aplikasi bank dan e-wallet yang ada dalam whitelist di `src-tauri/android/FinanceNotificationListenerService.kt`. Setelah instalasi, aktifkan izin **Setelan Android → Akses aplikasi khusus → Akses notifikasi → DaelyCampus**. Aplikasi hanya memproses notifikasi transaksi yang didukung, bukan login atau pembacaan saldo langsung dari bank. Transaksi masuk sebagai **perlu ditinjau** secara default; konfirmasi transaksinya untuk memperbarui saldo. Pastikan saldo awal akun benar, dan gunakan impor CSV atau rekonsiliasi saldo jika notifikasi tidak tersedia atau terlewat.
+
 ---
 
 ## (B) Cara Build & Unduh `.exe` (Windows) dan `.apk` (Android) via GitHub Actions
@@ -54,16 +73,19 @@ Anda tidak perlu meng-install Android Studio atau Rust secara lokal untuk mendap
 2. (Opsional untuk Cloud Sync) Masuk ke **Settings → Secrets and variables → Actions** di repositori GitHub, tambahkan:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
+   Nilai ini dipakai APK untuk sinkronisasi antarperangkat. Untuk AI jadwal, simpan `GEMINI_API_KEY` di **Supabase Edge Function Secrets**, bukan di GitHub Actions atau APK.
 3. Buka tab **Actions** → pilih workflow **Build DaelyCampus (Windows & Android)** → klik **Run workflow**.
 4. Tunggu proses selesai (±5–10 menit), lalu unduh hasil build di bagian **Artifacts**:
    - `daelycampus-windows` → berisi installer `.exe` (NSIS) dan `.msi`.
    - `daelycampus-android-apk` → berisi file `.apk` siap install di HP Android.
 
+Jika membangun APK sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py`, baru `npx tauri android build --apk --target aarch64`. Langkah integrasi menambahkan layanan akses notifikasi ke proyek Android hasil generator Tauri.
+
 ---
 
 ## (C) Alternatif 5 Menit: Auto-Catat Notifikasi GoPay / SeaBank via MacroDroid → Supabase Edge Function
 
-Selain memakai `src-tauri/android/FinanceNotificationListenerService.kt` (untuk build native kustom), Anda bisa menghubungkan notifikasi e-wallet/bank di HP Android secara instan dalam 5 menit menggunakan **MacroDroid** melalui Supabase Edge Function `macrodroid-webhook`.
+Jika tidak ingin memberi DaelyCampus akses notifikasi Android, Anda bisa menghubungkan notifikasi e-wallet/bank di HP Android menggunakan **MacroDroid** melalui Supabase Edge Function `macrodroid-webhook`.
 
 Keunggulan jalur Edge Function ini:
 - Menggunakan header statis **`x-webhook-secret`** (tidak terkena expired JWT 1 jam seperti REST API Supabase biasa).

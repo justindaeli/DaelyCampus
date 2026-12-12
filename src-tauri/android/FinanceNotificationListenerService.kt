@@ -1,17 +1,18 @@
 package id.daelycampus.app
 
 import android.app.Notification
-import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import org.json.JSONObject
+import org.json.JSONArray
 
 /**
  * FinanceNotificationListenerService
  *
  * Layanan opsional Android untuk menangkap notifikasi transaksi dari aplikasi
- * bank & e-wallet Indonesia yang masuk whitelist saja (100% diproses lokal).
+ * bank & e-wallet Indonesia yang masuk whitelist. Teks notifikasi diproses
+ * lokal oleh aplikasi dan hanya ikut tersinkron jika pengguna mengaktifkan sync.
  *
  * Keamanan & Privasi:
  * - Tidak pernah meminta, membaca, atau menyimpan PIN, kata sandi, atau kode OTP.
@@ -21,7 +22,6 @@ class FinanceNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "DaelyCampusNotif"
-        const val ACTION_FINANCE_NOTIF = "id.daelycampus.app.FINANCE_NOTIF"
 
         // Whitelist eksklusif aplikasi bank & e-wallet Indonesia
         private val ALLOWED_PACKAGES = setOf(
@@ -69,12 +69,33 @@ class FinanceNotificationListenerService : NotificationListenerService() {
             put("timestamp", sbn.postTime)
         }
 
-        // Kirim broadcast lokal ke MainActivity agar diteruskan ke WebView:
-        // webView.evaluateJavascript("window.__DAELYCAMPUS_ON_NOTIF__ && window.__DAELYCAMPUS_ON_NOTIF__(${payload});", null)
-        val intent = Intent(ACTION_FINANCE_NOTIF).apply {
-            setPackage(applicationContext.packageName)
-            putExtra("payload", payload.toString())
+        FinanceNotificationQueue.enqueue(applicationContext, payload.toString())
+    }
+}
+
+object FinanceNotificationQueue {
+    const val ACTION_FINANCE_NOTIF = "id.daelycampus.app.FINANCE_NOTIF"
+    private const val PREFS_NAME = "finance-notification-queue"
+    private const val QUEUE_KEY = "pending"
+    private val lock = Any()
+
+    fun enqueue(context: android.content.Context, payload: String) {
+        synchronized(lock) {
+            val preferences = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            val queue = runCatching { JSONArray(preferences.getString(QUEUE_KEY, "[]")) }
+                .getOrElse { JSONArray() }
+            if (queue.length() >= 100) queue.remove(0)
+            queue.put(JSONObject(payload))
+            preferences.edit().putString(QUEUE_KEY, queue.toString()).commit()
         }
-        sendBroadcast(intent)
+        context.sendBroadcast(android.content.Intent(ACTION_FINANCE_NOTIF).setPackage(context.packageName))
+    }
+
+    fun drain(context: android.content.Context): List<String> = synchronized(lock) {
+        val preferences = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val queue = runCatching { JSONArray(preferences.getString(QUEUE_KEY, "[]")) }
+            .getOrElse { JSONArray() }
+        preferences.edit().putString(QUEUE_KEY, "[]").commit()
+        List(queue.length()) { index -> queue.getJSONObject(index).toString() }
     }
 }

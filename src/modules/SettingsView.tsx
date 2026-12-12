@@ -324,6 +324,9 @@ export function SettingsView({ onNotify }: SettingsViewProps) {
               <p className="text-[var(--text-secondary)] font-num mt-0.5">
                 Sync terakhir: {lastSyncedAt ? formatTime24WIB(lastSyncedAt) : 'Belum pernah'}
               </p>
+              <p className="text-[var(--text-secondary)] mt-1">
+                Sinkron otomatis saat online dan aplikasi kembali aktif; data tersimpan lokal saat offline.
+              </p>
               {syncError && <p className="text-rose-400 mt-0.5">{syncError}</p>}
             </div>
             <button

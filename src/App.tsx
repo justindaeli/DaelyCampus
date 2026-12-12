@@ -19,7 +19,10 @@ import { cn } from '@/lib/format';
 
 export function App() {
   const theme = useAppStore((s) => s.settings.theme);
+  const hydrated = useAppStore((s) => s.hydrated);
+  const supabaseUserEmail = useAppStore((s) => s.supabaseUserEmail);
   const refreshAuthStatus = useAppStore((s) => s.refreshAuthStatus);
+  const syncNow = useAppStore((s) => s.syncNow);
   const ingestNotificationText = useAppStore((s) => s.ingestNotificationText);
 
   const [activeTab, setActiveTab] = useState<NavTab>('today');
@@ -63,14 +66,45 @@ export function App() {
   // Auth status & network listener
   useEffect(() => {
     void refreshAuthStatus();
-    const onNetChange = () => void refreshAuthStatus();
+    const onNetChange = () => {
+      void refreshAuthStatus();
+      if (hydrated && navigator.onLine) void syncNow();
+    };
+    const onFocus = () => {
+      if (hydrated && document.visibilityState === 'visible' && navigator.onLine) void syncNow();
+    };
     window.addEventListener('online', onNetChange);
     window.addEventListener('offline', onNetChange);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
     return () => {
       window.removeEventListener('online', onNetChange);
       window.removeEventListener('offline', onNetChange);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
     };
-  }, [refreshAuthStatus]);
+  }, [hydrated, refreshAuthStatus, syncNow]);
+
+  useEffect(() => {
+    if (!hydrated || !supabaseUserEmail || !navigator.onLine) return;
+    void syncNow();
+  }, [hydrated, supabaseUserEmail, syncNow]);
+
+  useEffect(() => {
+    if (!supabaseUserEmail) return;
+    let timer: number | undefined;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.syncQueue === previous.syncQueue || state.syncQueue.length === 0) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (navigator.onLine) void syncNow();
+      }, 700);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [supabaseUserEmail, syncNow]);
 
   // Bridge notifikasi Android -> Auto-catat
   useEffect(() => {

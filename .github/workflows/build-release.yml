@@ -125,6 +125,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           npx tauri android init --ci
+          python src-tauri/android/integrate_android.py
           npx tauri android build --apk --target aarch64
 
       - name: Upload Android APK

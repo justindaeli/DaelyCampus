@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Bell,
@@ -9,6 +9,8 @@ import {
   MapPin,
   User,
   CalendarDays,
+  ImageUp,
+  LoaderCircle,
   ListTree,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
@@ -23,6 +25,7 @@ import {
 } from '@/types';
 import { cn, formatDateShortID, getTodayDayOfWeek, timeToMinutes } from '@/lib/format';
 import { sendNativeNotification, triggerHaptic } from '@/lib/native';
+import { analyzeScheduleImage, type ScheduleImageCourse } from '@/lib/supabase';
 
 const DAYS: DayOfWeek[] = [1, 2, 3, 4, 5, 6];
 const ACCENT_COLORS = ['#10B981', '#38BDF8', '#F59E0B', '#A78BFA', '#F43F5E', '#14B8A6'];
@@ -55,6 +58,11 @@ export function CoursesView({ onNotify }: CoursesViewProps) {
   const [formOpen, setFormOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [attendanceCourseId, setAttendanceCourseId] = useState<string | null>(null);
+  const [scheduleDrafts, setScheduleDrafts] = useState<ScheduleImageCourse[]>([]);
+  const [selectedDrafts, setSelectedDrafts] = useState<number[]>([]);
+  const [scheduleAiBusy, setScheduleAiBusy] = useState(false);
+  const [scheduleAiError, setScheduleAiError] = useState<string | null>(null);
+  const scheduleImageInput = useRef<HTMLInputElement>(null);
 
   // Course form fields
   const [name, setName] = useState('');
@@ -70,6 +78,95 @@ export function CoursesView({ onNotify }: CoursesViewProps) {
   const [reminderEnabled, setReminderEnabled] = useState(true);
 
   const totalSks = useMemo(() => courses.reduce((sum, c) => sum + c.sks, 0), [courses]);
+
+  const handleScheduleImage = async (file?: File) => {
+    if (!file) return;
+    setScheduleAiError(null);
+    setScheduleAiBusy(true);
+    try {
+      const extracted = await analyzeScheduleImage(file);
+      setScheduleDrafts(extracted);
+      setSelectedDrafts(extracted.map((_, index) => index));
+    } catch (error) {
+      setScheduleAiError(error instanceof Error ? error.message : 'Gagal menganalisis gambar jadwal.');
+    } finally {
+      setScheduleAiBusy(false);
+      if (scheduleImageInput.current) scheduleImageInput.current.value = '';
+    }
+  };
+
+  const findMatchingCourse = (draft: ScheduleImageCourse) => {
+    const normalize = (value: string) => value.trim().toLocaleLowerCase('id-ID');
+    const codeMatches = draft.code
+      ? courses.filter((course) => normalize(course.code) === normalize(draft.code))
+      : [];
+    const sameDayCodeMatches = codeMatches.filter((course) => course.day === draft.day);
+    if (sameDayCodeMatches.length === 1) return sameDayCodeMatches[0];
+    if (sameDayCodeMatches.length > 1) return undefined;
+    if (codeMatches.length === 1) return codeMatches[0];
+    if (codeMatches.length > 1) return undefined;
+
+    const nameMatches = courses.filter((course) => normalize(course.name) === normalize(draft.name));
+    const sameDayNameMatches = nameMatches.filter((course) => course.day === draft.day);
+    if (sameDayNameMatches.length === 1) return sameDayNameMatches[0];
+    if (sameDayNameMatches.length > 1) return undefined;
+    return nameMatches.length === 1 ? nameMatches[0] : undefined;
+  };
+
+  const hasDraftConflict = (draft: ScheduleImageCourse, index: number) => {
+    const start = timeToMinutes(draft.startTime);
+    const end = timeToMinutes(draft.endTime);
+    return courses.some((course) => {
+      const matching = findMatchingCourse(draft);
+      return (
+        course.id !== matching?.id &&
+        course.day === draft.day &&
+        start < timeToMinutes(course.endTime) &&
+        end > timeToMinutes(course.startTime)
+      );
+    }) || scheduleDrafts.some((other, otherIndex) =>
+      otherIndex !== index &&
+      selectedDrafts.includes(otherIndex) &&
+      other.day === draft.day &&
+      start < timeToMinutes(other.endTime) &&
+      end > timeToMinutes(other.startTime)
+    );
+  };
+
+  const applyScheduleDrafts = () => {
+    let added = 0;
+    let updated = 0;
+    selectedDrafts.forEach((index) => {
+      const draft = scheduleDrafts[index];
+      if (!draft) return;
+      const payload = {
+        name: draft.name,
+        code: draft.code.toUpperCase(),
+        day: draft.day as DayOfWeek,
+        startTime: draft.startTime,
+        endTime: draft.endTime,
+        room: draft.room || 'Ruang belum diisi',
+        lecturer: draft.lecturer || '-',
+        sks: draft.sks,
+      };
+      const existing = findMatchingCourse(draft);
+      if (existing) {
+        updateCourse(existing.id, payload);
+        updated += 1;
+      } else {
+        addCourse({
+          ...payload,
+          color: ACCENT_COLORS[index % ACCENT_COLORS.length] ?? '#10B981',
+          maxAbsence: 3,
+          reminderEnabled: true,
+        });
+        added += 1;
+      }
+    });
+    onNotify(`${added} mata kuliah ditambahkan, ${updated} jadwal diperbarui.`);
+    setScheduleDrafts([]);
+    setSelectedDrafts([]);
+  };
 
   const getAbsenceStats = (course: Course) => {
     const records = attendance.filter((a) => a.courseId === course.id);
@@ -365,7 +462,14 @@ export function CoursesView({ onNotify }: CoursesViewProps) {
             {courses.length} MATKUL · {totalSks} SKS TERDAFTAR
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={scheduleImageInput}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(event) => void handleScheduleImage(event.target.files?.[0])}
+          />
           <div className="hidden md:block">
             <SegmentedControl
               layoutId="course-layout-mode"
@@ -380,6 +484,17 @@ export function CoursesView({ onNotify }: CoursesViewProps) {
           </div>
           <button
             type="button"
+            onClick={() => scheduleImageInput.current?.click()}
+            disabled={scheduleAiBusy}
+            className="min-h-[38px] px-3 rounded-lg surface text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#10B981]/50 disabled:opacity-60 tap-press"
+          >
+            {scheduleAiBusy
+              ? <LoaderCircle className="w-4 h-4 animate-spin" />
+              : <ImageUp className="w-4 h-4" />}
+            {scheduleAiBusy ? 'Membaca...' : 'Baca Foto dengan AI'}
+          </button>
+          <button
+            type="button"
             onClick={() => openAddForm()}
             className="min-h-[38px] px-3.5 rounded-lg bg-[#10B981] hover:bg-[#0ea572] text-[#041B11] text-xs font-semibold inline-flex items-center gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] tap-press"
           >
@@ -387,6 +502,66 @@ export function CoursesView({ onNotify }: CoursesViewProps) {
           </button>
         </div>
       </header>
+
+      <p className="text-[11px] text-[var(--text-muted)] -mt-3">
+        Gambar jadwal dikirim ke Google Gemini untuk dianalisis. Pastikan Anda sudah masuk ke akun sinkronisasi.
+      </p>
+      {scheduleAiError && (
+        <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          {scheduleAiError}
+        </div>
+      )}
+      {scheduleDrafts.length > 0 && (
+        <section className="surface rounded-xl p-4 space-y-3" aria-label="Pratinjau hasil pembacaan jadwal">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">Periksa jadwal yang terbaca</h2>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Jadwal dengan kode atau nama yang sama akan memperbarui jadwal tersimpan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={applyScheduleDrafts}
+              disabled={selectedDrafts.length === 0}
+              className="min-h-[36px] px-3 rounded-lg bg-[#10B981] text-[#041B11] text-xs font-semibold disabled:opacity-50"
+            >
+              Terapkan {selectedDrafts.length} pilihan
+            </button>
+          </div>
+          <div className="space-y-2">
+            {scheduleDrafts.map((draft, index) => {
+              const matching = findMatchingCourse(draft);
+              const conflict = hasDraftConflict(draft, index);
+              return (
+                <label key={`${draft.code}-${draft.day}-${index}`} className="flex items-start gap-3 rounded-lg border border-[var(--border-subtle)] p-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedDrafts.includes(index)}
+                    onChange={(event) => setSelectedDrafts((selected) =>
+                      event.target.checked
+                        ? [...selected, index]
+                        : selected.filter((item) => item !== index)
+                    )}
+                    className="mt-1 accent-[#10B981]"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      {draft.name}
+                      {matching && <span className="text-[10px] text-sky-300">Akan diperbarui</span>}
+                      {conflict && <span className="text-[10px] text-amber-300">Periksa bentrok</span>}
+                    </span>
+                    <span className="mt-1 block text-[11px] text-[var(--text-secondary)]">
+                      {draft.code && `${draft.code} · `}{DAY_NAMES_ID[draft.day as DayOfWeek]} · {draft.startTime}–{draft.endTime}
+                      {draft.room && ` · ${draft.room}`}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Shared-Element Day Picker (always on Mobile, and in Timeline mode on Desktop) */}
       <div className={cn(desktopLayout === 'weekly' && 'md:hidden')}>

@@ -23,6 +23,17 @@ export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 let client: SupabaseClient | null = null;
 
+export interface ScheduleImageCourse {
+  name: string;
+  code: string;
+  day: number;
+  startTime: string;
+  endTime: string;
+  room: string;
+  lecturer: string;
+  sks: number;
+}
+
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!client) {
@@ -34,6 +45,74 @@ export function getSupabaseClient(): SupabaseClient | null {
     });
   }
   return client;
+}
+
+export async function analyzeScheduleImage(file: File): Promise<ScheduleImageCourse[]> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error('Supabase belum dikonfigurasi untuk fitur AI jadwal.');
+
+  const user = await getCurrentSupabaseUser();
+  if (!user) throw new Error('Masuk ke akun Supabase terlebih dahulu untuk memakai AI jadwal.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Gunakan gambar JPG, PNG, atau WebP.');
+  }
+  if (file.size === 0 || file.size > 6 * 1024 * 1024) {
+    throw new Error('Ukuran gambar harus lebih kecil dari 6 MB.');
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  const { data, error } = await sb.functions.invoke('analyze-schedule-image', {
+    body: { mimeType: file.type, imageData: btoa(binary) },
+  });
+  if (error) {
+    const response = (error as Error & { context?: unknown }).context;
+    if (response instanceof Response) {
+      const details = await response.clone().json().catch(() => undefined) as { error?: unknown } | undefined;
+      if (typeof details?.error === 'string') throw new Error(details.error);
+    }
+    throw new Error(error.message || 'Gagal menganalisis gambar jadwal.');
+  }
+
+  const courses = (data as { courses?: unknown } | null)?.courses;
+  if (!Array.isArray(courses) || courses.length === 0) {
+    throw new Error('Jadwal kuliah tidak ditemukan pada gambar.');
+  }
+
+  return courses.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new Error(`Data mata kuliah ke-${index + 1} tidak valid.`);
+    }
+    const course = item as Record<string, unknown>;
+    const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if (
+      typeof course.name !== 'string' ||
+      !course.name.trim() ||
+      !Number.isInteger(course.day) ||
+      Number(course.day) < 1 ||
+      Number(course.day) > 6 ||
+      typeof course.startTime !== 'string' ||
+      !timePattern.test(course.startTime) ||
+      typeof course.endTime !== 'string' ||
+      !timePattern.test(course.endTime) ||
+      course.endTime <= course.startTime
+    ) {
+      throw new Error(`Hari atau waktu mata kuliah ke-${index + 1} tidak terbaca dengan benar.`);
+    }
+    return {
+      name: course.name.trim(),
+      code: typeof course.code === 'string' ? course.code.trim() : '',
+      day: Number(course.day),
+      startTime: course.startTime,
+      endTime: course.endTime,
+      room: typeof course.room === 'string' ? course.room.trim() : '',
+      lecturer: typeof course.lecturer === 'string' ? course.lecturer.trim() : '',
+      sks: Number.isInteger(course.sks) ? Math.min(6, Math.max(1, Number(course.sks))) : 3,
+    };
+  });
 }
 
 export async function getCurrentSupabaseUser(): Promise<User | null> {
@@ -113,6 +192,14 @@ function mergeByUpdatedAt<T extends { id: string; updatedAt: string }>(local: T[
     if (!existing || new Date(item.updatedAt).getTime() >= new Date(existing.updatedAt).getTime()) {
       map.set(item.id, item);
     }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeInitialSyncRecords<T extends { id: string }>(local: T[], remote: T[]): T[] {
+  const map = new Map(remote.map((item) => [item.id, item]));
+  for (const item of local) {
+    if (!map.has(item.id)) map.set(item.id, item);
   }
   return Array.from(map.values());
 }
@@ -221,11 +308,7 @@ export async function runTwoWaySync(
     for (const table of PUSH_ORDER) {
       const ids = byTable.get(table);
       const sourceRows = tableMap[table];
-      const rowsToPush = isInitialSync
-        ? sourceRows
-        : ids
-          ? sourceRows.filter((r) => ids.has(String(r.id)))
-          : [];
+      const rowsToPush = ids ? sourceRows.filter((r) => ids.has(String(r.id))) : [];
       const rows = rowsToPush.map((r) => toSnakeRow(table, r, user.id));
       if (rows.length > 0) {
         const { error } = await sb.from(table).upsert(rows, { onConflict: 'id' });
@@ -267,33 +350,39 @@ export async function runTwoWaySync(
     ]);
 
     const latestRemoteSettings = rSettings[0];
+    const mergeRecords = <T extends { id: string; updatedAt: string }>(local: T[], remote: T[]) =>
+      isInitialSync
+        ? mergeInitialSyncRecords(local, remote)
+        : mergeByUpdatedAt(local, remote);
     const mergedSettings =
-      latestRemoteSettings &&
-      new Date(latestRemoteSettings.updatedAt).getTime() >
-        new Date(snapshot.settings.updatedAt).getTime()
+      isInitialSync && latestRemoteSettings
         ? latestRemoteSettings
-        : snapshot.settings;
+        : latestRemoteSettings &&
+            new Date(latestRemoteSettings.updatedAt).getTime() >
+              new Date(snapshot.settings.updatedAt).getTime()
+          ? latestRemoteSettings
+          : snapshot.settings;
 
-    const mergedAccounts = mergeByUpdatedAt(snapshot.accounts, rAccounts);
-    const mergedNotifRules = mergeByUpdatedAt(snapshot.notifRules, rNotifRules);
+    const mergedAccounts = mergeRecords(snapshot.accounts, rAccounts);
+    const mergedNotifRules = mergeRecords(snapshot.notifRules, rNotifRules);
     const mergedTransactions = enrichPendingNotificationTransactions(
-      mergeByUpdatedAt(snapshot.transactions, rTransactions),
+      mergeRecords(snapshot.transactions, rTransactions),
       mergedNotifRules,
       mergedAccounts
     );
 
     return {
       merged: {
-        courses: mergeByUpdatedAt(snapshot.courses, rCourses),
-        attendance: mergeByUpdatedAt(snapshot.attendance, rAttendance),
-        tasks: mergeByUpdatedAt(snapshot.tasks, rTasks),
+        courses: mergeRecords(snapshot.courses, rCourses),
+        attendance: mergeRecords(snapshot.attendance, rAttendance),
+        tasks: mergeRecords(snapshot.tasks, rTasks),
         accounts: mergedAccounts,
         transactions: mergedTransactions,
         notifRules: mergedNotifRules,
-        habits: mergeByUpdatedAt(snapshot.habits, rHabits),
-        habitLogs: mergeByUpdatedAt(snapshot.habitLogs, rHabitLogs),
-        focusSessions: mergeByUpdatedAt(snapshot.focusSessions, rFocusSessions),
-        notes: mergeByUpdatedAt(snapshot.notes, rNotes),
+        habits: mergeRecords(snapshot.habits, rHabits),
+        habitLogs: mergeRecords(snapshot.habitLogs, rHabitLogs),
+        focusSessions: mergeRecords(snapshot.focusSessions, rFocusSessions),
+        notes: mergeRecords(snapshot.notes, rNotes),
         settings: mergedSettings,
       },
       syncedAt: new Date().toISOString(),

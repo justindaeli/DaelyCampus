@@ -110,7 +110,7 @@ jobs:
       - name: Install Android NDK & Build Tools
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
 
       - name: Setup Rust & Android Targets
         uses: dtolnay/rust-toolchain@stable
@@ -122,7 +122,7 @@ jobs:
 
       - name: Initialize Tauri Android
         env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: npx tauri android init --ci
 
       - name: Configure Android release signing
@@ -149,10 +149,53 @@ jobs:
 
       - name: Build signed Android APK
         env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npx tauri android build --apk --target aarch64 armv7
+
+      - name: Verify APK alignment for 16 KB devices
+        run: |
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          if [ -z "$apk" ]; then
+            echo "::error::Android build did not produce an APK."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
+          python - "$apk" <<'PY'
+          import struct
+          import sys
+          import zipfile
+
+          apk = sys.argv[1]
+          failures = []
+          with zipfile.ZipFile(apk) as archive:
+              libraries = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
+              for name in libraries:
+                  data = archive.read(name)
+                  elf_class, data_encoding = data[4], data[5]
+                  order = "<" if data_encoding == 1 else ">"
+                  if elf_class == 2:
+                      phoff = struct.unpack_from(order + "Q", data, 32)[0]
+                      entsize, count = struct.unpack_from(order + "HH", data, 54)
+                      header = order + "IIQQQQQQ"
+                  elif elf_class == 1:
+                      phoff = struct.unpack_from(order + "I", data, 28)[0]
+                      entsize, count = struct.unpack_from(order + "HH", data, 42)
+                      header = order + "IIIIIIII"
+                  else:
+                      failures.append(f"{name}: unknown ELF class {elf_class}")
+                      continue
+                  for index in range(count):
+                      program_header = struct.unpack_from(header, data, phoff + index * entsize)
+                      if program_header[0] == 1 and program_header[-1] < 16384:
+                          failures.append(f"{name}: PT_LOAD alignment {program_header[-1]} is below 16384")
+              if not libraries:
+                  failures.append("APK contains no native libraries")
+          if failures:
+              raise SystemExit("\n".join(failures))
+          print(f"Verified 16 KB PT_LOAD alignment for {len(libraries)} native libraries")
+          PY
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4

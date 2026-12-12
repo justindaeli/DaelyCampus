@@ -80,7 +80,7 @@ Anda tidak perlu meng-install Android Studio atau Rust secara lokal untuk mendap
    - `daelycampus-windows` → berisi installer `.exe` (NSIS) dan `.msi`.
    - `daelycampus-android-release-apk` → berisi APK release bertanda tangan tetap untuk sideload di HP Android; belum dipublikasikan di Play Store. Setelah APK pertama dengan kunci tetap terpasang, unduh APK baru dan buka untuk memperbarui tanpa uninstall. Naikkan `version` di `src-tauri/tauri.conf.json` sebelum setiap build update.
 
-Workflow CI membuat APK universal ARM 32/64-bit. Jika membangun APK debug sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py` dan `npx tauri android build --apk --target aarch64 --debug`; APK lokal tersebut tidak memakai kunci release dan tidak dapat memperbarui APK CI.
+Workflow CI membuat APK universal ARM 32/64-bit dengan NDK r28 untuk kompatibilitas perangkat Android 16 KB, lalu memeriksa alignment library native sebelum mengunggahnya. Jika membangun APK debug sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py` dan `npx tauri android build --apk --target aarch64 --debug`; APK lokal tersebut tidak memakai kunci release dan tidak dapat memperbarui APK CI.
 
 > APK lama yang dibangun sebelum kunci release tetap digunakan tidak dapat diperbarui langsung karena tanda tangannya berbeda. Untuk migrasi pertama, uninstall APK lama lalu pasang APK baru; data lokal yang belum disinkronkan akan terhapus. Peringatan Play Protect masih dapat muncul untuk aplikasi sideload yang belum diterbitkan melalui Play Store.
 

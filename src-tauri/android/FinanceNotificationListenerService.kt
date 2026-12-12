@@ -79,6 +79,12 @@ object FinanceNotificationQueue {
     private const val QUEUE_KEY = "pending"
     private val lock = Any()
 
+    fun hasPending(context: android.content.Context): Boolean = synchronized(lock) {
+        val preferences = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        runCatching { JSONArray(preferences.getString(QUEUE_KEY, "[]")).length() > 0 }
+            .getOrDefault(false)
+    }
+
     fun enqueue(context: android.content.Context, payload: String) {
         synchronized(lock) {
             val preferences = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)

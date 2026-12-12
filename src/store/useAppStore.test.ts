@@ -43,6 +43,46 @@ describe('notification transaction capture', () => {
     expect(useAppStore.getState().accounts.find((account) => account.id === 'acc_gopay')?.balance).toBe(-18500);
   });
 
+  it('queues every affected wallet and settings row when transactions change', () => {
+    useAppStore.getState().resetAllData();
+    const tx = useAppStore.getState().addTransaction({
+      type: 'expense',
+      accountId: 'acc_gopay',
+      toAccountId: null,
+      amount: 12000,
+      adminFee: 0,
+      category: 'Makan & Minum',
+      merchant: 'Kantin',
+      note: '',
+      occurredAt: '2026-12-12T10:00:00.000Z',
+      source: 'manual',
+      status: 'confirmed',
+      rawText: null,
+    });
+
+    let queue = useAppStore.getState().syncQueue;
+    expect(queue).toContainEqual(expect.objectContaining({ table: 'accounts', recordId: 'acc_gopay' }));
+    expect(queue).toContainEqual(
+      expect.objectContaining({ table: 'user_settings', recordId: useAppStore.getState().settings.id })
+    );
+    expect(useAppStore.getState().accounts.find((account) => account.id === 'acc_gopay')?.balance).toBe(-12000);
+
+    useAppStore.setState({ syncQueue: [] });
+    useAppStore.getState().updateTransaction(tx.id, { accountId: 'acc_seabank', amount: 15000 });
+    queue = useAppStore.getState().syncQueue;
+    expect(queue).toContainEqual(expect.objectContaining({ table: 'accounts', recordId: 'acc_gopay' }));
+    expect(queue).toContainEqual(expect.objectContaining({ table: 'accounts', recordId: 'acc_seabank' }));
+    expect(useAppStore.getState().accounts.find((account) => account.id === 'acc_gopay')?.balance).toBe(0);
+    expect(useAppStore.getState().accounts.find((account) => account.id === 'acc_seabank')?.balance).toBe(-15000);
+
+    useAppStore.setState({ syncQueue: [] });
+    useAppStore.getState().deleteTransaction(tx.id);
+    queue = useAppStore.getState().syncQueue;
+    expect(queue).toContainEqual(expect.objectContaining({ table: 'transactions', recordId: tx.id }));
+    expect(queue).toContainEqual(expect.objectContaining({ table: 'accounts', recordId: 'acc_seabank' }));
+    expect(useAppStore.getState().accounts.find((account) => account.id === 'acc_seabank')?.balance).toBe(0);
+  });
+
   it('queues imported local records for the first cloud sync', () => {
     useAppStore.getState().resetAllData();
     const importedCourse = {

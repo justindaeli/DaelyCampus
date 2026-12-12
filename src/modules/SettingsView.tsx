@@ -58,6 +58,7 @@ export function SettingsView({ onNotify }: SettingsViewProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   // Sandbox parser
   const [sandboxText, setSandboxText] = useState(
@@ -526,16 +527,48 @@ export function SettingsView({ onNotify }: SettingsViewProps) {
 
           <button
             type="button"
-            onClick={() => {
-              resetAllData();
-              onNotify('Seluruh data telah direset ke kondisi kosong.');
-            }}
+            onClick={() => setResetConfirmOpen(true)}
             className="min-h-[40px] px-3.5 rounded-lg border border-rose-500/35 bg-rose-500/10 text-xs font-medium text-rose-400 inline-flex items-center gap-1.5 tap-press"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Reset Semua Data
+            <RotateCcw className="w-3.5 h-3.5" /> Reset Data Lokal
           </button>
         </div>
       </SpotlightCard>
+
+      <ResponsiveSheet
+        open={resetConfirmOpen}
+        onClose={() => setResetConfirmOpen(false)}
+        title="Reset data lokal?"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--text-primary)]">
+            Data aplikasi yang tersimpan di perangkat ini akan dihapus dan kembali ke kondisi kosong.
+          </p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Data di akun cloud tidak dihapus; data tersebut dapat kembali saat sinkronisasi berikutnya.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setResetConfirmOpen(false)}
+              className="min-h-[40px] px-3 rounded-lg surface-elevated text-xs font-medium text-[var(--text-primary)]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetAllData();
+                setResetConfirmOpen(false);
+                onNotify('Data lokal direset. Data cloud tetap tersimpan.');
+              }}
+              className="min-h-[40px] px-3 rounded-lg bg-rose-500 text-white text-xs font-semibold"
+            >
+              Reset lokal
+            </button>
+          </div>
+        </div>
+      </ResponsiveSheet>
 
       {/* Rule Editor Sheet */}
       <ResponsiveSheet

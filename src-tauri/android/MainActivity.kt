@@ -13,6 +13,7 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
     private var financeReceiver: BroadcastReceiver? = null
     private var financeWebView: WebView? = null
+    private var bridgeCheckPending = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onWebViewCreate(webView: WebView) {
@@ -43,23 +44,26 @@ class MainActivity : TauriActivity() {
         financeReceiver?.let { unregisterReceiver(it) }
         financeReceiver = null
         financeWebView = null
+        bridgeCheckPending = false
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     private fun dispatchPendingNotifications() {
         val webView = financeWebView ?: return
-        FinanceNotificationQueue.drain(this).forEach { payload ->
-            dispatchWhenBridgeReady(webView, payload)
-        }
-    }
-
-    private fun dispatchWhenBridgeReady(webView: WebView, payload: String, attempt: Int = 0) {
-        val safePayload = runCatching { JSONObject(payload).toString() }.getOrNull() ?: return
+        if (!FinanceNotificationQueue.hasPending(this)) return
+        if (bridgeCheckPending) return
+        bridgeCheckPending = true
         webView.evaluateJavascript("typeof window.__DAELYCAMPUS_ON_NOTIF__ === 'function'") { result ->
-            if (result == "true") {
+            bridgeCheckPending = false
+            if (financeWebView !== webView) return@evaluateJavascript
+            if (result != "true") {
+                mainHandler.postDelayed({ dispatchPendingNotifications() }, 1000)
+                return@evaluateJavascript
+            }
+            FinanceNotificationQueue.drain(this).forEach { payload ->
+                val safePayload = runCatching { JSONObject(payload).toString() }.getOrNull() ?: return@forEach
                 webView.evaluateJavascript("window.__DAELYCAMPUS_ON_NOTIF__($safePayload)", null)
-            } else if (attempt < 20 && financeWebView === webView) {
-                mainHandler.postDelayed({ dispatchWhenBridgeReady(webView, safePayload, attempt + 1) }, 300)
             }
         }
     }

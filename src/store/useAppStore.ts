@@ -61,6 +61,22 @@ function enqueueSync(queue: SyncQueueItem[], table: SyncTableName, recordId: str
   return [...filtered, { id: generateId('sq'), table, recordId, updatedAt }];
 }
 
+function enqueueTransactionSync(
+  queue: SyncQueueItem[],
+  transaction: Transaction,
+  previous?: Transaction
+): SyncQueueItem[] {
+  let nextQueue = enqueueSync(queue, 'transactions', transaction.id, transaction.updatedAt);
+  const accountIds = new Set(
+    [transaction.accountId, transaction.toAccountId, previous?.accountId, previous?.toAccountId]
+      .filter((id): id is string => Boolean(id))
+  );
+  for (const accountId of accountIds) {
+    nextQueue = enqueueSync(nextQueue, 'accounts', accountId, transaction.updatedAt);
+  }
+  return nextQueue;
+}
+
 function enqueueDataset(queue: SyncQueueItem[], dataset: SeedDataset): SyncQueueItem[] {
   const rows: Array<[SyncTableName, Array<{ id: string; updatedAt: string }>]> = [
     ['courses', dataset.courses],
@@ -374,11 +390,8 @@ export const useAppStore = create<AppState>()(
         const tx: Transaction = { ...input, id: generateId('trx'), updatedAt: ts, deletedAt: null };
         setState((s) => {
           const nextAccounts = applyTransactionToAccounts(s.accounts, tx, 1);
-          let nextQueue = enqueueSync(s.syncQueue, 'transactions', tx.id, ts);
-          nextQueue = enqueueSync(nextQueue, 'accounts', tx.accountId, ts);
-          if (tx.toAccountId) {
-            nextQueue = enqueueSync(nextQueue, 'accounts', tx.toAccountId, ts);
-          }
+          let nextQueue = enqueueTransactionSync(s.syncQueue, tx);
+          nextQueue = enqueueSync(nextQueue, 'user_settings', s.settings.id, ts);
           return {
             transactions: [tx, ...s.transactions],
             accounts: nextAccounts,
@@ -400,7 +413,7 @@ export const useAppStore = create<AppState>()(
           return {
             transactions: s.transactions.map((t) => (t.id === id ? updated : t)),
             accounts: applied,
-            syncQueue: enqueueSync(s.syncQueue, 'transactions', id, ts),
+            syncQueue: enqueueTransactionSync(s.syncQueue, updated, existing),
           };
         });
       },
@@ -411,10 +424,11 @@ export const useAppStore = create<AppState>()(
           const existing = s.transactions.find((t) => t.id === id);
           if (!existing) return s;
           const reverted = applyTransactionToAccounts(s.accounts, existing, -1);
+          const deleted = { ...existing, deletedAt: ts, updatedAt: ts };
           return {
-            transactions: s.transactions.map((t) => (t.id === id ? { ...t, deletedAt: ts, updatedAt: ts } : t)),
+            transactions: s.transactions.map((t) => (t.id === id ? deleted : t)),
             accounts: reverted,
-            syncQueue: enqueueSync(s.syncQueue, 'transactions', id, ts),
+            syncQueue: enqueueTransactionSync(s.syncQueue, deleted, existing),
           };
         });
       },
@@ -432,12 +446,10 @@ export const useAppStore = create<AppState>()(
             updatedAt: ts,
           };
           const nextAccounts = applyTransactionToAccounts(s.accounts, confirmed, 1);
-          let nextQueue = enqueueSync(s.syncQueue, 'transactions', id, ts);
-          nextQueue = enqueueSync(nextQueue, 'accounts', confirmed.accountId, ts);
           return {
             transactions: s.transactions.map((t) => (t.id === id ? confirmed : t)),
             accounts: nextAccounts,
-            syncQueue: nextQueue,
+            syncQueue: enqueueTransactionSync(s.syncQueue, confirmed, existing),
           };
         });
       },

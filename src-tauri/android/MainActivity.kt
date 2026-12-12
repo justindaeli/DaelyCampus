@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
-import app.tauri.TauriActivity
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {

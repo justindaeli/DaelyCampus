@@ -43,7 +43,7 @@ def integrate(generated_main: Path, source_dir: Path) -> None:
         manifest = manifest[:closing_application] + service + manifest[closing_application:]
         manifest_path.write_text(manifest, encoding="utf-8")
 
-    configure_release_signing(generated_main.parent)
+    configure_release_signing(generated_main.parent.parent)
 
 
 def configure_release_signing(app_dir: Path) -> None:

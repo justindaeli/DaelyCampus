@@ -3,10 +3,11 @@
 
 create extension if not exists "pgcrypto";
 
--- Helper trigger untuk memperbarui kolom updated_at secara otomatis
+-- Helper trigger untuk memperbarui kolom updated_at secara otomatis (search_path terkunci aman)
 create or replace function public.handle_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   new.updated_at = timezone('utc'::text, now());
@@ -193,6 +194,15 @@ create index if not exists idx_focus_sessions_user_updated on public.focus_sessi
 create index if not exists idx_notes_user_updated on public.notes(user_id, updated_at);
 create index if not exists idx_user_settings_user_updated on public.user_settings(user_id, updated_at);
 
+-- Indeks foreign key untuk performa optimal
+create index if not exists idx_attendance_course_id on public.attendance(course_id);
+create index if not exists idx_tasks_course_id on public.tasks(course_id);
+create index if not exists idx_transactions_account_id on public.transactions(account_id);
+create index if not exists idx_transactions_to_account_id on public.transactions(to_account_id);
+create index if not exists idx_habit_logs_habit_id on public.habit_logs(habit_id);
+create index if not exists idx_focus_sessions_task_id on public.focus_sessions(task_id);
+create index if not exists idx_notes_course_id on public.notes(course_id);
+
 -- Aktifkan Row Level Security (RLS) di seluruh tabel
 alter table public.user_settings enable row level security;
 alter table public.courses enable row level security;
@@ -206,7 +216,7 @@ alter table public.habit_logs enable row level security;
 alter table public.focus_sessions enable row level security;
 alter table public.notes enable row level security;
 
--- Kebijakan RLS per user_id = auth.uid()
+-- Kebijakan RLS optimal per (select auth.uid()) = user_id untuk role authenticated
 do $$
 declare
   tbl text;
@@ -218,15 +228,15 @@ begin
   ]
   loop
     execute format('drop policy if exists "%1$s_select_own" on public.%1$s;', tbl);
-    execute format('create policy "%1$s_select_own" on public.%1$s for select using (auth.uid() = user_id);', tbl);
+    execute format('create policy "%1$s_select_own" on public.%1$s for select to authenticated using ((select auth.uid()) = user_id);', tbl);
 
     execute format('drop policy if exists "%1$s_insert_own" on public.%1$s;', tbl);
-    execute format('create policy "%1$s_insert_own" on public.%1$s for insert with check (auth.uid() = user_id);', tbl);
+    execute format('create policy "%1$s_insert_own" on public.%1$s for insert to authenticated with check ((select auth.uid()) = user_id);', tbl);
 
     execute format('drop policy if exists "%1$s_update_own" on public.%1$s;', tbl);
-    execute format('create policy "%1$s_update_own" on public.%1$s for update using (auth.uid() = user_id) with check (auth.uid() = user_id);', tbl);
+    execute format('create policy "%1$s_update_own" on public.%1$s for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);', tbl);
 
     execute format('drop policy if exists "%1$s_delete_own" on public.%1$s;', tbl);
-    execute format('create policy "%1$s_delete_own" on public.%1$s for delete using (auth.uid() = user_id);', tbl);
+    execute format('create policy "%1$s_delete_own" on public.%1$s for delete to authenticated using ((select auth.uid()) = user_id);', tbl);
   end loop;
 end $$;

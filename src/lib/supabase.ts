@@ -162,9 +162,24 @@ export function enrichPendingNotificationTransactions(
   });
 }
 
+const PUSH_ORDER: SyncTableName[] = [
+  'user_settings',
+  'courses',
+  'accounts',
+  'habits',
+  'notif_rules',
+  'attendance',
+  'tasks',
+  'transactions',
+  'habit_logs',
+  'focus_sessions',
+  'notes',
+];
+
 export async function runTwoWaySync(
   snapshot: SyncableSnapshot,
-  queue: SyncQueueItem[]
+  queue: SyncQueueItem[],
+  isInitialSync = false
 ): Promise<{
   merged: SyncableSnapshot;
   syncedAt: string;
@@ -203,10 +218,15 @@ export async function runTwoWaySync(
       user_settings: [snapshot.settings as unknown as Record<string, unknown>],
     };
 
-    for (const [table, ids] of byTable.entries()) {
-      const rows = tableMap[table]
-        .filter((r) => ids.has(String(r.id)))
-        .map((r) => toSnakeRow(table, r, user.id));
+    for (const table of PUSH_ORDER) {
+      const ids = byTable.get(table);
+      const sourceRows = tableMap[table];
+      const rowsToPush = isInitialSync
+        ? sourceRows
+        : ids
+          ? sourceRows.filter((r) => ids.has(String(r.id)))
+          : [];
+      const rows = rowsToPush.map((r) => toSnakeRow(table, r, user.id));
       if (rows.length > 0) {
         const { error } = await sb.from(table).upsert(rows, { onConflict: 'id' });
         if (error) throw error;

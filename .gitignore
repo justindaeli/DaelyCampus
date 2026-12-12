@@ -2,6 +2,8 @@ node_modules
 dist
 .env
 .env.local
+.agents
+skills-lock.json
 src-tauri/target
 src-tauri/gen/android/app/build
 src-tauri/gen/android/.gradle

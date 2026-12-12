@@ -676,7 +676,8 @@ export const useAppStore = create<AppState>()(
             notes: state.notes,
             settings: state.settings,
           },
-          state.syncQueue
+          state.syncQueue,
+          state.lastSyncedAt === null
         );
 
         if (result.error) {

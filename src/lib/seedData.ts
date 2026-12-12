@@ -28,6 +28,46 @@ export interface SeedDataset {
   settings: UserSettings;
 }
 
+export function createFreshData(): SeedDataset {
+  const now = nowISO();
+  const accounts: Account[] = [
+    { id: 'acc_seabank', name: 'SeaBank', type: 'bank', balance: 0, color: '#F97316', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_gopay', name: 'GoPay', type: 'ewallet', balance: 0, color: '#10B981', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_dana', name: 'DANA', type: 'ewallet', balance: 0, color: '#0EA5E9', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_ovo', name: 'OVO', type: 'ewallet', balance: 0, color: '#8B5CF6', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_shopeepay', name: 'ShopeePay', type: 'ewallet', balance: 0, color: '#EF4444', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_banklain', name: 'Bank Lain', type: 'bank', balance: 0, color: '#64748B', archived: false, updatedAt: now, deletedAt: null },
+    { id: 'acc_tunai', name: 'Tunai', type: 'cash', balance: 0, color: '#22C55E', archived: false, updatedAt: now, deletedAt: null },
+  ];
+
+  const settings: UserSettings = {
+    id: 'default_settings',
+    name: 'Mahasiswa',
+    major: 'Belum diisi',
+    semester: 1,
+    monthlyBudget: 1500000,
+    theme: 'dark',
+    autoApproveNotif: false,
+    lastWalletId: 'acc_gopay',
+    classReminderMinutes: 15,
+    updatedAt: now,
+  };
+
+  return {
+    courses: [],
+    attendance: [],
+    tasks: [],
+    accounts,
+    transactions: [],
+    notifRules: DEFAULT_NOTIF_RULES,
+    habits: [],
+    habitLogs: [],
+    focusSessions: [],
+    notes: [],
+    settings,
+  };
+}
+
 export function createSeedData(): SeedDataset {
   const today = toLocalDateISO();
   const now = nowISO();

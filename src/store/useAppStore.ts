@@ -20,7 +20,7 @@ import type {
 } from '@/types';
 import { generateId, nowISO, toLocalDateISO } from '@/lib/format';
 import { parseNotificationText } from '@/lib/notifParser';
-import { createSeedData } from '@/lib/seedData';
+import { createFreshData, createSeedData } from '@/lib/seedData';
 import {
   getCurrentSupabaseUser,
   isSupabaseConfigured,
@@ -83,7 +83,7 @@ function applyTransactionToAccounts(accounts: Account[], tx: Transaction, direct
   });
 }
 
-const initialSeed = createSeedData();
+const initialFresh = createFreshData();
 
 export interface AppState {
   courses: Course[];
@@ -166,17 +166,17 @@ export interface AppState {
 export const useAppStore = create<AppState>()(
   persist(
     (setState, getState) => ({
-      courses: initialSeed.courses,
-      attendance: initialSeed.attendance,
-      tasks: initialSeed.tasks,
-      accounts: initialSeed.accounts,
-      transactions: initialSeed.transactions,
-      notifRules: initialSeed.notifRules,
-      habits: initialSeed.habits,
-      habitLogs: initialSeed.habitLogs,
-      focusSessions: initialSeed.focusSessions,
-      notes: initialSeed.notes,
-      settings: initialSeed.settings,
+      courses: initialFresh.courses,
+      attendance: initialFresh.attendance,
+      tasks: initialFresh.tasks,
+      accounts: initialFresh.accounts,
+      transactions: initialFresh.transactions,
+      notifRules: initialFresh.notifRules,
+      habits: initialFresh.habits,
+      habitLogs: initialFresh.habitLogs,
+      focusSessions: initialFresh.focusSessions,
+      notes: initialFresh.notes,
+      settings: initialFresh.settings,
 
       syncQueue: [],
       syncState: isSupabaseConfigured ? 'offline' : 'local',
@@ -757,25 +757,16 @@ export const useAppStore = create<AppState>()(
       },
 
       resetAllData: () => {
-        const seed = createSeedData();
+        const fresh = createFreshData();
         setState({
-          courses: [],
-          attendance: [],
-          tasks: [],
-          accounts: seed.accounts.map((a) => ({ ...a, balance: 0 })),
-          transactions: [],
-          notifRules: seed.notifRules,
-          habits: [],
-          habitLogs: [],
-          focusSessions: [],
-          notes: [],
-          settings: { ...seed.settings, monthlyBudget: 1500000 },
+          ...fresh,
           syncQueue: [],
+          lastSyncedAt: null,
         });
       },
     }),
     {
-      name: 'daelycampus-store-v1',
+      name: 'daelycampus-store-v2',
       storage: createJSONStorage(() => idbStorage),
       partialize: (state) => ({
         courses: state.courses,

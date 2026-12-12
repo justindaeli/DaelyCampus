@@ -42,15 +42,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   handleResetAndReload = async (): Promise<void> => {
     this.setState({ resetting: true });
-    try {
-      await del('daelycampus-store-v1');
-    } catch {
-      // Abaikan jika IndexedDB tidak tersedia
-    }
-    try {
-      localStorage.removeItem('daelycampus-store-v1');
-    } catch {
-      // Abaikan jika localStorage diblokir
+    const keys = ['daelycampus-store-v2', 'daelycampus-store-v1', 'dailycampus-store-v1'];
+    for (const key of keys) {
+      try {
+        await del(key);
+      } catch {
+        // Abaikan jika IndexedDB tidak tersedia
+      }
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Abaikan jika localStorage diblokir
+      }
     }
     window.location.reload();
   };

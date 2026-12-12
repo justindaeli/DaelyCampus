@@ -1,0 +1,2 @@
+[functions.macrodroid-webhook]
+verify_jwt = false

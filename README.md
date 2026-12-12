@@ -74,12 +74,15 @@ Anda tidak perlu meng-install Android Studio atau Rust secara lokal untuk mendap
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
    Nilai ini dipakai APK untuk sinkronisasi antarperangkat. Untuk AI jadwal, simpan `GEMINI_API_KEY` di **Supabase Edge Function Secrets**, bukan di GitHub Actions atau APK.
+   - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_PASSWORD`, dan `ANDROID_KEY_ALIAS` dipakai untuk menandatangani APK release; secrets ini sudah disiapkan di repo ini dan jangan dihapus atau diganti, agar update berikutnya tetap diterima Android.
 3. Buka tab **Actions** → pilih workflow **Build DaelyCampus (Windows & Android)** → klik **Run workflow**.
 4. Tunggu proses selesai (±5–10 menit), lalu unduh hasil build di bagian **Artifacts**:
    - `daelycampus-windows` → berisi installer `.exe` (NSIS) dan `.msi`.
-   - `daelycampus-android-debug-apk` → berisi APK debug yang ditandatangani otomatis untuk sideload dan pengujian di HP Android; bukan build release untuk Play Store.
+   - `daelycampus-android-release-apk` → berisi APK release bertanda tangan tetap untuk sideload di HP Android; belum dipublikasikan di Play Store. Setelah APK pertama dengan kunci tetap terpasang, unduh APK baru dan buka untuk memperbarui tanpa uninstall. Naikkan `version` di `src-tauri/tauri.conf.json` sebelum setiap build update.
 
-Jika membangun APK sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py`, baru `npx tauri android build --apk --target aarch64 --debug`. Langkah integrasi menambahkan layanan akses notifikasi ke proyek Android hasil generator Tauri.
+Workflow CI membuat APK universal ARM 32/64-bit. Jika membangun APK debug sendiri, jalankan `npx tauri android init`, lalu `python src-tauri/android/integrate_android.py` dan `npx tauri android build --apk --target aarch64 --debug`; APK lokal tersebut tidak memakai kunci release dan tidak dapat memperbarui APK CI.
+
+> APK lama yang dibangun sebelum kunci release tetap digunakan tidak dapat diperbarui langsung karena tanda tangannya berbeda. Untuk migrasi pertama, uninstall APK lama lalu pasang APK baru; data lokal yang belum disinkronkan akan terhapus. Peringatan Play Protect masih dapat muncul untuk aplikasi sideload yang belum diterbitkan melalui Play Store.
 
 ---
 

@@ -120,19 +120,43 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Initialize Tauri Android & Build APK
+      - name: Initialize Tauri Android
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: npx tauri android init --ci
+
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Android release signing secrets are required to build an update-compatible APK."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/daelycampus"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/daelycampus/upload-keystore.jks"
+          chmod 600 "$RUNNER_TEMP/daelycampus/upload-keystore.jks"
+          printf 'keyAlias=%s\npassword=%s\nstoreFile=%s\n' \
+            "$ANDROID_KEY_ALIAS" \
+            "$ANDROID_KEY_PASSWORD" \
+            "$RUNNER_TEMP/daelycampus/upload-keystore.jks" \
+            > src-tauri/gen/android/keystore.properties
+
+      - name: Integrate Android services
+        run: python src-tauri/android/integrate_android.py
+
+      - name: Build signed Android APK
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: |
-          npx tauri android init --ci
-          python src-tauri/android/integrate_android.py
-          npx tauri android build --apk --target aarch64 --debug
+        run: npx tauri android build --apk --target aarch64 armv7
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: daelycampus-android-debug-apk
+          name: daelycampus-android-release-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error

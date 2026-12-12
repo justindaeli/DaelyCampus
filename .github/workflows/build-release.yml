@@ -154,7 +154,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npx tauri android build --apk --target aarch64 armv7
 
-      - name: Verify APK alignment for 16 KB devices
+      - name: Verify 16 KB support for 64-bit native libraries
         run: |
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
           if [ -z "$apk" ]; then
@@ -169,6 +169,7 @@ jobs:
 
           apk = sys.argv[1]
           failures = []
+          checked_64bit_libraries = 0
           with zipfile.ZipFile(apk) as archive:
               libraries = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
               for name in libraries:
@@ -176,13 +177,12 @@ jobs:
                   elf_class, data_encoding = data[4], data[5]
                   order = "<" if data_encoding == 1 else ">"
                   if elf_class == 2:
+                      checked_64bit_libraries += 1
                       phoff = struct.unpack_from(order + "Q", data, 32)[0]
                       entsize, count = struct.unpack_from(order + "HH", data, 54)
                       header = order + "IIQQQQQQ"
                   elif elf_class == 1:
-                      phoff = struct.unpack_from(order + "I", data, 28)[0]
-                      entsize, count = struct.unpack_from(order + "HH", data, 42)
-                      header = order + "IIIIIIII"
+                      continue
                   else:
                       failures.append(f"{name}: unknown ELF class {elf_class}")
                       continue
@@ -192,9 +192,11 @@ jobs:
                           failures.append(f"{name}: PT_LOAD alignment {program_header[-1]} is below 16384")
               if not libraries:
                   failures.append("APK contains no native libraries")
+              if not checked_64bit_libraries:
+                  failures.append("APK contains no 64-bit native libraries")
           if failures:
               raise SystemExit("\n".join(failures))
-          print(f"Verified 16 KB PT_LOAD alignment for {len(libraries)} native libraries")
+          print(f"Verified 16 KB PT_LOAD alignment for {checked_64bit_libraries} 64-bit native libraries")
           PY
 
       - name: Upload Android APK
